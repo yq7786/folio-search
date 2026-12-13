@@ -104,7 +104,7 @@ footer strong{color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums}
 #gate{max-width:420px;margin:0 auto;padding:14vh 24px 20px}
 #gate .brand{margin-bottom:32px}
 #gate label{display:block;font-weight:550;margin:15px 0 8px}
-#gate input{padding-top:12px!important;font-size:14px;background:white;border-radius:9px;border:1px solid #cfc4b5;padding:0 14px}
+#gate input{background:white;border-radius:9px;border:1px solid #cfc4b5;padding:0 14px}
 #gate input:focus{border-color:var(--red)}
 #unlock{color:white;background:var(--red);width:100%;border-radius:9px;margin-top:12px;min-height:48px;font-size:17px}
 #unlock:disabled{opacity:.7}
@@ -135,11 +135,11 @@ header details{font-size:14px}
 <body>
 <div id="gate">
  <div class="brand"><span class="seal" aria-hidden="true">禮</span><h1>礼簿查询</h1></div>
- <div id="local">
-  <label for="local-data">选择手机里保存的礼簿 HTML 文件</label>
-  <input type="file" id="local-data" accept=".html,.htm,text/html">
-  <p style="font-size:14px;margin-top:14px;color:var(--dim)">文件仅在当前设备读取。</p>
- </div>
+ <form id="access">
+  <label for="key">访问口令</label>
+  <input type="password" id="key" autocomplete="off" enterkeyhint="go" placeholder="粘贴访问口令" required>
+  <button type="submit" id="unlock">打开礼簿</button>
+ </form>
  <p id="feedback" role="status"></p>
  <noscript>请用手机浏览器打开此网址并启用 JavaScript。</noscript>
 </div>
@@ -179,10 +179,10 @@ const $=selector=>document.querySelector(selector);
 const titles=['全部','第一册','第二册','第三册','第四册'];
 const money=n=>'¥'+n.toLocaleString('en-US');
 const clean=s=>s.replace(/[\s·•　]/g,'');
-const feedback=$('#feedback'), search=$('#term');
-
+const access=$('#access'), feedback=$('#feedback'), search=$('#term');
+const packs=new Map();
 const images=$('#lightbox');
-let data, scope=0, surname='', preview=null, observer;
+let data, aes, scope=0, surname='', preview=null, observer;
 function node(tag, text, klass){
  const el=document.createElement(tag);
  if(klass)el.className=klass;
@@ -195,33 +195,47 @@ function button(label,action){
  el.addEventListener('click',action);
  return el;
 }
-const localScans=[];
-$('#local-data').addEventListener('change',async event=>{
- const file=event.target.files[0];
- if(!file)return;
- feedback.textContent='正在读取…';
+async function getBytes(path){
+ const controller=window.AbortController?new AbortController():null;
+ const timer=setTimeout(()=>{if(controller)controller.abort();},25000);
  try{
-  const template=document.createElement('template');
-  template.innerHTML=await file.text();
-  const root=template.content;
-  const rows=[];
-  const totals=Array.from(root.querySelectorAll('.breakdown strong'),node=>Number(node.textContent.replace(/[^0-9.]/g,'')));
-  if(totals.length!==4 || !root.querySelector('article.entry'))throw new Error();
-  localScans.length=0;
-  for(const entry of root.querySelectorAll('article.entry')){
-   const name=entry.querySelector('h3').textContent;
-   const amount=Number(entry.querySelector('.number').textContent.replace(/[^0-9.]/g,''));
-   const scans=Array.from(entry.querySelectorAll('.scans img'),im=>im.getAttribute('src'));
-   if(scans.length!==2 || scans.some(src=>!src.startsWith('data:image/webp;base64,')))throw new Error();
-   localScans.push(scans);
-   rows.push([name,amount,Number(entry.dataset.book),entry.classList.contains('grouped')]);
-  }
-  data={rows,totals};
+  const response=await fetch(path,controller?{signal:controller.signal}:{});
+  if(!response.ok)throw new Error('network');
+  return new Uint8Array(await response.arrayBuffer());
+ }finally{clearTimeout(timer);}
+}
+async function openData(bytes,context,key){
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:new TextEncoder().encode(context)},key,bytes.slice(12));
+ return JSON.parse(new TextDecoder().decode(raw));
+}
+async function unlock(code){
+ if(!window.crypto || !crypto.subtle || !window.TextEncoder){
+  feedback.textContent='当前预览无法解密，请用系统浏览器打开完整链接。';
+  return;
+ }
+ if(!/^[a-z2-9]{24}$/.test(code)){
+  feedback.textContent='请粘贴完整的 24 位访问口令。';
+  return;
+ }
+ $('#unlock').disabled=true;
+ feedback.textContent='正在打开礼簿…';
+ try{
+  const bytes=await getBytes('list.bin');
+  const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(code),'PBKDF2',false,['deriveKey']);
+  aes=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:bytes.slice(0,16),iterations:230000},material,{name:'AES-GCM',length:256},false,['decrypt']);
+  data=await openData(bytes.slice(16),'list',aes);
+  $('#key').value='';
   drawBooks();
   $('#gate').hidden=true;
   $('#top').hidden=false;
   refresh();
- }catch(error){feedback.textContent='请选择四册合订的礼簿 HTML 文件。';}
+ }catch(error){
+  feedback.textContent=error.name==='OperationError'?'口令不匹配，请重新粘贴。':'暂时无法打开礼簿，请检查网络后重试。';
+ }finally{$('#unlock').disabled=false;}
+}
+access.addEventListener('submit',event=>{
+ event.preventDefault();
+ unlock(clean($('#key').value).toLowerCase());
 });
 function showPicker(open){
  $('#letters').hidden=!open;
@@ -257,12 +271,20 @@ function drawBooks(){
   },{rootMargin:'250px 0px'});
  }
 }
+function packFor(i){
+ const pack=Math.floor(i/6);
+ if(!packs.has(pack)){
+  const task=getBytes('s'+pack+'.bin').then(raw=>openData(raw,'images-'+pack,aes)).catch(err=>{packs.delete(pack);throw err;});
+  packs.set(pack,task);
+ }
+ return packs.get(pack);
+}
 async function renderPhotos(el){
  if(el.childElementCount)return true;
  el.className='scans pending';
  const index=Number(el.dataset.index);
  try{
-  const scans=localScans[index];
+  const scans=(await packFor(index))[index%6];
   if(!el.childElementCount)scans.forEach((src,n)=>{
    const image=new Image();
    image.alt=n?'原图礼金':'原图姓名';
@@ -352,6 +374,8 @@ $('.back').onclick=()=>window.scrollTo(0,0);
 $('.search').onsubmit=e=>{e.preventDefault();search.blur();showPicker(false);refresh();};
 search.addEventListener('input',e=>{if(!e.isComposing){showPicker(false);refresh();}});
 search.addEventListener('compositionend',refresh);
+const match=location.hash.match(/^#([a-z2-9]{24})(?:[?&].*)?$/);
+if(match)unlock(match[1]);
 })();
 
 </script>
