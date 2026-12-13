@@ -18,7 +18,7 @@ button,summary,a{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-ac
 button{padding:0}
 button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 [hidden]{display:none!important}
-.tabs,.search{display:flex}
+.search{display:flex}
 
 h1,h2,h3,p{margin:0}
 main{max-width:720px;margin:auto;min-height:100vh;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
@@ -49,10 +49,10 @@ input::-webkit-search-cancel-button{-webkit-appearance:none}
 input::placeholder{color:#8c857d;font-size:16px}
 #query{background:var(--red);color:white;border-radius:8px;font-weight:550;padding:0 17px;height:40px;margin:4px 4px 4px 0}
 #clear{font:22px/1 sans-serif;color:var(--dim);width:28px;height:42px}
-.tabs{justify-content:space-between;gap:3px;border-bottom:1px solid #d9cfc2;margin-top:6px}
-.tabs button{flex:1;position:relative;color:#655d54;white-space:nowrap;font-size:15px;height:43px}
-.tabs button[aria-pressed=true]{color:var(--red);font-weight:650}
-.tabs button[aria-pressed=true]:after{content:"";background:var(--red);border-radius:2px;position:absolute;bottom:-1px;width:30px;left:calc(50% - 15px);height:3px}
+
+
+
+
 .meta{display:flex;align-items:center;justify-content:space-between;color:var(--dim);font-size:13px;padding:11px var(--pad) 9px}
 .meta b{font-weight:550;color:var(--ink)}
 .cols,.entry{display:grid;grid-template-columns:var(--pics) minmax(0,1fr) auto;align-items:center;gap:var(--gap)}
@@ -91,7 +91,7 @@ footer strong{color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums}
 }
 @media(max-width:365px){
  :root{--pad:11px;--gap:8px;--pics:104px}
- .cols div{font-size:11px}.money{font-size:17px}h3{font-size:18px}.tabs button{font-size:14px}
+ .cols div{font-size:11px}.money{font-size:17px}h3{font-size:18px}
  h1{font-size:25px}.seal{width:31px;height:34px;font-size:21px}header summary strong{font-size:17px}
 }
 @media(min-width:741px){
@@ -130,6 +130,19 @@ header details{font-size:14px}
 #empty{padding:40px 12px}
 .back{margin:auto}
 @media(max-width:365px){.pick{font-size:14px}.pick #cancel{padding:6px}#selection{gap:5px}}
+
+.money.shared{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.shared .together{font-size:13px;color:#655b52;letter-spacing:0}
+.shared .number{font-variant-numeric:tabular-nums}
+.average{display:block;font-size:14px;font-weight:500;letter-spacing:0}
+.average strong{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+#caption{line-height:1.55;white-space:pre-line}
+@media(max-width:365px){
+ .shared .together{font-size:12px}
+ .average strong{font-size:18px}
+ .entry.grouped{grid-template-columns:96px minmax(0,1fr) auto;gap:7px}
+ .grouped h3{font-size:17px}
+}
 </style>
 </head>
 <body>
@@ -155,7 +168,7 @@ header details{font-size:14px}
    <button type="button" id="clear" aria-label="清空搜索" hidden>×</button>
    <button id="query" type="submit">查询</button>
   </form>
-  <nav class="tabs" aria-label="选择礼簿"></nav>
+  
   <div class="pick"><button id="pick" aria-expanded="false" aria-controls="letters">按姓氏查找</button><div id="selection" hidden><strong id="selected"></strong><button id="cancel">取消筛选 ×</button></div></div>
   <div id="letters" hidden></div>
  </div>
@@ -176,13 +189,13 @@ header details{font-size:14px}
 (function(){
 'use strict';
 const $=selector=>document.querySelector(selector);
-const titles=['全部','第一册','第二册','第三册','第四册'];
+const titles=['第一册','第二册','第三册','第四册'];
 const money=n=>'¥'+n.toLocaleString('en-US');
 const clean=s=>s.replace(/[\s·•　]/g,'');
 const access=$('#access'), feedback=$('#feedback'), search=$('#term');
 const packs=new Map();
 const images=$('#lightbox');
-let data, aes, scope=0, surname='', preview=null, observer;
+let data, aes, surname='', preview=null, observer;
 function node(tag, text, klass){
  const el=document.createElement(tag);
  if(klass)el.className=klass;
@@ -225,6 +238,7 @@ async function unlock(code){
   aes=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:bytes.slice(0,16),iterations:230000},material,{name:'AES-GCM',length:256},false,['decrypt']);
   data=await openData(bytes.slice(16),'list',aes);
   $('#key').value='';
+  calculateShares(data.rows);
   drawBooks();
   $('#gate').hidden=true;
   $('#top').hidden=false;
@@ -241,6 +255,23 @@ function showPicker(open){
  $('#letters').hidden=!open;
  $('#pick').setAttribute('aria-expanded',String(open));
 }
+// Each joint entry spans consecutive rows in its original book.
+function calculateShares(rows){
+ let start=0;
+ while(start<rows.length){
+  const [,value,book,group]=rows[start];
+  if(!group){
+   start++;
+   continue;
+  }
+  let end=start+1;
+  while(end<rows.length && rows[end][3] && rows[end][2]===book && rows[end][1]===value)end++;
+  const count=end-start;
+  const share={count,average:value/count};
+  for(let i=start;i<end;i++)rows[i][4]=share;
+  start=end;
+ }
+}
 function drawBooks(){
  const total=data.totals.reduce((a,b)=>a+b,0);
  $('#grand').textContent=money(total);
@@ -249,15 +280,13 @@ function drawBooks(){
  for(const [initial] of Array.from(family).sort((a,b)=>b[1]-a[1])){
   $('#letters').appendChild(button(initial,()=>{
    surname=initial;
-   scope=0;
    search.value='';
    showPicker(false);
    refresh();
   }));
  }
- titles.forEach((title,i)=>{
-  $('.tabs').appendChild(button(title,()=>{scope=i;showPicker(false);refresh();}));
-  if(!i)return;
+ titles.forEach((title,index)=>{
+  const i=index+1;
   const line=node('div');
   line.append(node('span',title),node('span',data.rows.filter(r=>r[2]===i).length+' 条'),node('strong',money(data.totals[i-1])));
   $('.breakdown').appendChild(line);
@@ -296,12 +325,15 @@ async function renderPhotos(el){
  }catch(error){el.className='scans failed';return false;}
 }
 function appendRecord(section,row,i){
- const [name,value,book,group]=row;
- const entry=node('article',undefined,'entry');
+ const [name,value,book,group,share]=row;
+ const entry=node('article',undefined,group?'entry grouped':'entry');
  const scans=button('',async()=>{
   preview=scans;
   if(!await renderPhotos(scans) || preview!==scans || !scans.isConnected)return;
-  $('#caption').textContent=titles[book]+' · '+name+' · '+(group?'全组合计 ':'')+money(value);
+  const detail=group
+   ? '\n全组合计 '+money(value)+'（'+share.count+' 人） · 人均 '+money(share.average)
+   : ' · '+money(value);
+  $('#caption').textContent=titles[book-1]+' · '+name+detail;
   $('.zoom').classList.toggle('wide',group);
   images.querySelectorAll('img').forEach((img,n)=>{img.src=scans.children[n].src;});
   images.hidden=false;
@@ -312,10 +344,18 @@ function appendRecord(section,row,i){
  scans.dataset.index=i;
  scans.setAttribute('aria-label','放大'+name+'的姓名和礼金原图');
  const person=node('div',undefined,'who');
- person.append(node('h3',name),node('span',titles[book]));
+ person.append(node('h3',name),node('span',titles[book-1]));
  const sum=node('div',undefined,'money');
- if(group)sum.appendChild(node('span','全组合计','together'));
- sum.appendChild(node('span',money(value),'number'));
+ if(group){
+  sum.classList.add('shared');
+  const combined=node('span','全组合计 ','together');
+  combined.appendChild(node('span',money(value),'number'));
+  const average=node('span','人均 ','average');
+  average.appendChild(node('strong',money(share.average)));
+  sum.append(combined,average);
+ }else{
+  sum.appendChild(node('span',money(value),'number'));
+ }
  entry.append(scans,person,sum);
  section.appendChild(entry);
  if(observer)observer.observe(scans);
@@ -329,7 +369,7 @@ function refresh(){
  const sections={};
  data.rows.forEach((row,index)=>{
   const [name,,book]=row;
-  if(scope && scope!==book || surname && name[0]!==surname)return;
+  if(surname && name[0]!==surname)return;
   if(!name.includes(key)){
    const [full,ending]=name.split('/');
    if(!ending || !(full.slice(0,-ending.length)+ending).includes(key))return;
@@ -342,12 +382,11 @@ function refresh(){
   count++;
  });
  if(!surname && !key)Object.keys(sections).forEach(book=>{
-  const footer=node('footer',titles[book]+'合计');
+  const footer=node('footer',titles[book-1]+'合计');
   footer.appendChild(node('strong',money(data.totals[book-1])));
   sections[book].appendChild(footer);
  });
  if(!observer)Array.from(results.querySelectorAll('.scans')).slice(0,8).forEach(renderPhotos);
- $('.tabs').querySelectorAll('button').forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===scope)));
  $('#stats').textContent=(key || surname?'找到 ':'共 ')+count+' 条记录';
  $('#empty').hidden=Boolean(count);
  $('.cols').hidden=!count;
@@ -368,7 +407,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!images.hidden)dism
 $('#pick').onclick=()=>{showPicker($('#letters').hidden);};
 $('#cancel').onclick=()=>{surname='';showPicker(false);refresh();};
 $('#clear').onclick=()=>{search.value='';refresh();search.focus();};
-$('#reset').onclick=()=>{scope=0;surname='';search.value='';showPicker(false);refresh();};
+$('#reset').onclick=()=>{surname='';search.value='';showPicker(false);refresh();};
 $('#lock').onclick=()=>location.replace(location.pathname+'?locked=1');
 $('.back').onclick=()=>window.scrollTo(0,0);
 $('.search').onsubmit=e=>{e.preventDefault();search.blur();showPicker(false);refresh();};
